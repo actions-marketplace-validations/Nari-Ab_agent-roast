@@ -7,23 +7,26 @@ into an agent, a Git hook or CI see [integrations.md](integrations.md).
 
 | Command | What it does |
 | --- | --- |
-| `agent-roast` | Reviews everything **not committed yet** against `HEAD`. On a clean tree it replays your recent commits instead, so a first run still says something. |
+| `agent-roast` | Reviews uncommitted changes against `HEAD`. On a clean tree, terminal output shows a replay of recent commits. |
 | `agent-roast demo` | A scripted example in a temporary repository. Nothing of yours is read. |
 | `agent-roast review --base <ref>` | A pull request: the full changed files at the merge-base and at `--head` (default `HEAD`). Only new findings fail. |
 | `agent-roast review --staged` | The next commit: `HEAD` against the index. Also `agent-roast --staged`. |
-| `agent-roast review --worktree` | The same as the bare command, for scripts: `HEAD` against staged, unstaged and untracked files. |
+| `agent-roast review --worktree` | Compares `HEAD` with staged, unstaged and non-ignored untracked files. On a clean tree it reports an empty review. |
 | `agent-roast replay [--last <n>]` | Each of your last commits (default 50) reviewed on its own against its parent, as a pull-request check would have seen it. Never fails because of a finding. |
 | `agent-roast check` | Everything that is true of the code you have now, not only what changed. Takes a baseline. |
 | `agent-roast explain <rule>` | What a rule means, why it matters and what to do. |
 | `agent-roast hook <run\|install\|uninstall\|status\|pause\|resume>` | Guard a coding agent; `--advisory` only warns and never sends the agent back. See [integrations](integrations.md#the-agent-hook). |
 | `agent-roast mcp [--root <dir>]` | Run as a read-only MCP server over stdio, with tools to review uncommitted changes or a commit range. See [integrations](integrations.md#mcp-server). |
-| `agent-roast init [--ci] [--hook]` | Writes `.agentroastrc.json`, a GitHub workflow and a Git pre-commit hook. Existing files are kept. |
+| `agent-roast init [--ci] [--hook]` | Creates `.agentroastrc.json`. Add `--ci` to generate a GitHub workflow or `--hook` to install a Git pre-commit hook. Existing files are kept. |
 | `agent-roast audit` | The original report: a score for the shortcuts a repository's history adds (`--all`, `--since`, `--verbose`, `--fail-under`). |
 | `agent-roast badge` | A badge for that score (SVG, Markdown or Shields JSON). |
 
-Options shared by the reviews: `--format terminal|json|github|markdown|sarif` (`--json` for `json`), `--fail-on <rules>` (the
-rules that fail the run), `--advisory` (report everything, fail on nothing; the same as an empty `--fail-on`, but portable to
-Windows shells), `--ignore-exceptions`.
+Use `agent-roast review --worktree --format json` in scripts that expect a worktree report, including on a clean checkout.
+
+Options shared by the reviews include `--format terminal|json|github|markdown|sarif` (`--json` for `json`),
+`--fail-on <rules>` (the rules that fail the run), `--advisory`, and `--ignore-exceptions`. `--advisory` is the portable
+equivalent of an empty `--fail-on` value. It reports findings without blocking. Invalid configuration, Git errors and incomplete
+scans still fail in advisory mode.
 
 ### Exit codes
 
@@ -94,42 +97,50 @@ file must be a regular UTF-8 file of at most 64 KiB.
 Some skipped integrations or abstract stubs are intentional. Accept one exact finding without switching the rule off or
 ignoring its file:
 
-1. Run `agent-roast check --format json` and note the finding's `fingerprint` (rule, relative filename and trimmed snippet).
+1. Rerun the command that reported the finding with `--format json` and copy its `fingerprint`. For a PR, use the same base
+   and head as CI, for example `agent-roast review --base origin/main --format json`. Rules that compare two versions, such
+   as `assertion-weakened`, need `review`. Use `agent-roast check --format json` for findings from a whole-tree scan.
 2. Add a reviewed entry to the root `.agentroastrc.json` with the fingerprint, the **total** allowed count, a reason and an
-   expiry date:
+   expiry date. For a PR, land the exception in the base branch separately and refresh the local base ref before rerunning
+   the review. For staged and working-tree reviews, the exception must be present in `HEAD`.
 
-```json
-{
-  "exceptions": [
-    {
-      "fingerprint": "f4d1212234f00381d0eaed359e3229fe4ff47388affc9eac0d0d89daffea13d6",
-      "count": 1,
-      "reason": "Integration sandbox unavailable; restore under ENG-42",
-      "expires": "2026-11-15"
-    }
-  ]
-}
-```
+   ```json
+   {
+     "exceptions": [
+       {
+         "fingerprint": "f4d1212234f00381d0eaed359e3229fe4ff47388affc9eac0d0d89daffea13d6",
+         "count": 1,
+         "reason": "Integration sandbox unavailable; restore under ENG-42",
+         "expires": "2026-11-15"
+       }
+     ]
+   }
+   ```
 
-3. Run the check again. Accepted findings stay visible with their reason and date; an extra identical occurrence still blocks;
-   an expired exception stops applying (the specified day is included, in UTC).
+3. Rerun the same command. Accepted findings stay visible with their reason and date. Occurrences beyond the allowed count
+   are reported normally. An expired exception stops applying after the specified day (UTC).
 
-The example fingerprint is for `it.skip('temporary');` in `auth.test.ts`; copy the fingerprint from **your** report. For
-committed, staged and working-tree reviews the allowance must already exist in the trusted base policy, so a change cannot
-approve itself. `--ignore-exceptions` shows accepted findings again. SARIF keeps accepted records with `suppressions`.
+The example fingerprint is for `it.skip('temporary');` in `auth.test.ts`. Use your own fingerprint and expiry date.
+`--ignore-exceptions` shows accepted findings again. SARIF keeps accepted records with `suppressions`.
 
 ## Adopting it on an existing project
 
-A **baseline** accepts the findings present today so that only new ones fail. It does not fix anything.
+A **baseline** lets you adopt `check` on an existing project by recording its current findings. When you pass the saved
+file to `check --baseline`, blocking findings outside the baseline still cause exit 1. Pull request, staged and worktree
+reviews compare versions to identify new findings. Use [precise exceptions](#precise-exceptions) to accept a specific finding
+in those reviews.
 
 ```bash
 npx agent-roast check --write-baseline .agentroast-baseline.json   # refuses to overwrite
 npx agent-roast check --baseline .agentroast-baseline.json
 ```
 
+`--write-baseline` exits 0 when it saves the file, even if the scan found blocking issues. It exits 2 when the scan is
+incomplete or the destination already exists.
+
 Fingerprints use the rule, the relative filename and the snippet, not the line number, so adding clean code above a finding
 does not break it. Counts keep a second identical shortcut new. A baseline stores hashes and counts, not source. Treat a baseline
-change as a policy change in review, and do not regenerate it silently in CI. An incomplete scan cannot write a baseline.
+change as a policy change in review, and do not regenerate it silently in CI.
 
 `check` scans tracked and non-ignored untracked files of the repository, applies its root config, skips generated directories
 (`node_modules`, `dist`, `build`, `vendor`, minified files) and does not recurse into submodules. A supported file that is binary,

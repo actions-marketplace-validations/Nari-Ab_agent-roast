@@ -88,7 +88,7 @@ Or without the plugin system: `npx agent-roast hook install claude`, which write
 {
   "hooks": {
     "Stop": [
-      { "hooks": [ { "type": "command", "command": "npx --yes agent-roast@0.28.0 hook run --agent claude", "timeout": 60 } ] }
+      { "hooks": [ { "type": "command", "command": "npx --yes agent-roast@0.28.1 hook run --agent claude", "timeout": 60 } ] }
     ]
   }
 }
@@ -207,15 +207,15 @@ earlier and the per-request metadata of 2026-07-28, and Claude Code's own connec
 | `stop_hook` | The Stop hook's check and answer, for plugin hooks of type `mcp_tool`. Meant to be called by a hook, not by hand. |
 
 ```bash
-claude mcp add agent-roast -- npx --yes agent-roast@0.28.0 mcp      # Claude Code
-codex mcp add agent-roast -- npx --yes agent-roast@0.28.0 mcp       # Codex
+claude mcp add agent-roast -- npx --yes agent-roast@0.28.1 mcp      # Claude Code
+codex mcp add agent-roast -- npx --yes agent-roast@0.28.1 mcp       # Codex
 ```
 
 Cursor reads `.cursor/mcp.json` in the project, or `~/.cursor/mcp.json` for every project, and other clients take the same
 command and arguments:
 
 ```json
-{ "mcpServers": { "agent-roast": { "command": "npx", "args": ["--yes", "agent-roast@0.28.0", "mcp"] } } }
+{ "mcpServers": { "agent-roast": { "command": "npx", "args": ["--yes", "agent-roast@0.28.1", "mcp"] } } }
 ```
 
 The tools read only the project the server was started in and other worktrees of the same repository; a path outside it is
@@ -233,11 +233,15 @@ A tool only helps when the agent calls it. The server tells the agent to call `r
 ## Git hooks
 
 ```bash
-npx agent-roast init --hook        # writes .git/hooks/pre-commit, keeps an existing one
+npx agent-roast init --hook        # installs a pre-commit hook in Git's default hook directory
 ```
 
 The hook runs `agent-roast --staged`: it compares the full source at `HEAD` with the index, so a change that is staged but
 looks different in the working tree is still the one that is checked.
+
+If `init --hook` reports an existing hook or a custom hooks directory outside Git's metadata directory, add
+`npx agent-roast review --staged` to your existing hook or hook manager. Check the active hooks directory with
+`git rev-parse --git-path hooks` from the repository root.
 
 ### The pre-commit framework
 
@@ -250,7 +254,7 @@ repos:
         name: agent-roast
         entry: agent-roast review --staged
         language: node
-        additional_dependencies: ["agent-roast@0.28.0"]
+        additional_dependencies: ["agent-roast@0.28.1"]
         pass_filenames: false
         always_run: true
 ```
@@ -311,17 +315,28 @@ The Action installs a pinned package in a temporary directory outside your check
 `.npmrc` in the pull request is not read), reads Git objects only, and refuses `pull_request_target`. The review uses the policy
 from the **base** commit, so a pull request cannot loosen its own rules. For a trial, start with `advisory: true`.
 
-**SARIF** for GitHub code scanning: `agent-roast review --base origin/main --format sarif > agent-roast.sarif`, then upload it
-with `github/codeql-action/upload-sarif`. Source snippets are left out of SARIF.
+To publish findings to GitHub code scanning without blocking on them, generate a SARIF report in a `run` step:
+
+```bash
+agent-roast review --base origin/main --advisory --format sarif > agent-roast.sarif
+```
+
+Upload the file with `github/codeql-action/upload-sarif` in a separate step. The upload needs code scanning and
+`security-events: write`. See [GitHub's SARIF upload guide](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/integrate-with-existing-tools/upload-sarif-file).
+Source snippets are left out of SARIF.
+
+If the review must also block on findings, omit `--advisory` and give the generating step `id: roast`. Set the upload step's
+`if` to `${{ !cancelled() && steps.roast.outputs.complete == 'true' }}`. This uploads a completed report even if findings
+made the review step fail with exit code 1, and skips the upload when the scan was incomplete.
 
 ## Other CI
 
 ```bash
 # GitLab merge request pipeline (full history: GIT_DEPTH: 0)
-npx agent-roast@0.28.0 review --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --format markdown
+npx agent-roast@0.28.1 review --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --format markdown
 
 # Anything else
-npx agent-roast@0.28.0 review --base origin/main --format github   # or json, markdown, sarif
+npx agent-roast@0.28.1 review --base origin/main --format github   # or json, markdown, sarif
 ```
 
 Before putting it in CI, see what it would have said about your recent history: `npx agent-roast replay`.
